@@ -1,0 +1,38 @@
+[project]
+name = "collab-hub-mcp"
+version = "0.2.0"
+description = "Local-first multi-agent MCP collaboration hub & shared code workbench connecting Antigravity, Gemini (Web/Desktop), Claude Code, Codex, and Cursor with zero API keys."
+readme = "README.md"
+license = { text = "MIT" }
+authors = [
+    { name = "Antales-Dive" }
+]
+requires-python = ">=3.12"
+keywords = [
+    "mcp",
+    "model-context-protocol",
+    "antigravity",
+    "gemini",
+    "claude-code",
+    "codex",
+    "multi-agent",
+    "oauth2",
+    "streamable-http",
+]
+dependencies = [
+    "mcp>=2.3.0",
+    "starlette>=1.10.0",
+    "uvicorn>=0.58.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/Antales-Dive/collab-hub-mcp"
+Repository = "https://github.com/Antales-Dive/collab-hub-mcp"
+Issues = "https://github.com/Antales-Dive/collab-hub-mcp/issues"
+
+[project.scripts]
+collab-hub-mcp = "collab_hub_mcp:main"
+
+[build-system]
+requires = ["uv_build>=0.12.5,<0.13.0"]
+build-backend = "uv_build"

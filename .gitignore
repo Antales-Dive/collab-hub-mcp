@@ -1,0 +1,30 @@
+# Runtime state, secrets, SQLite databases & logs (NEVER commit!)
+data/
+.collab/
+*.db
+*.db-shm
+*.db-wal
+*.log
+*.log.*
+.env
+.env.*
+!.env.example
+
+# Python & virtual environments
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
