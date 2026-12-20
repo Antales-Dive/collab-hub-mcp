@@ -317,6 +317,7 @@ DASHBOARD_HTML = r"""<!doctype html>
     .av-claude { background: linear-gradient(135deg, #f97316, #ea580c); }
     .av-codex { background: linear-gradient(135deg, #10b981, #059669); }
     .av-user { background: linear-gradient(135deg, #f59e0b, #d97706); }
+    .av-system { background: linear-gradient(135deg, #64748b, #475569); }
     .av-other { background: linear-gradient(135deg, #64748b, #475569); }
 
     .agent-info { flex: 1; min-width: 0; }
@@ -434,6 +435,51 @@ DASHBOARD_HTML = r"""<!doctype html>
       transition: all .15s;
     }
     .doc-attach:hover { background: var(--primary-soft); }
+    .msg-row.is-system .msg-bubble {
+      background: var(--amber-soft);
+      border-color: rgba(245, 158, 11, 0.30);
+      font-size: 12.2px;
+      color: var(--text-2);
+    }
+    .msg-actions {
+      display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px;
+      padding-top: 7px; border-top: 1px dashed var(--border-strong);
+    }
+    .msg-act-btn {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 3px 8px; border-radius: 7px; font-size: 11px; font-weight: 600;
+      background: var(--surface-solid); color: var(--text-2);
+      border: 1px solid var(--border-strong); cursor: pointer;
+      transition: all .15s;
+    }
+    .msg-act-btn:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-soft); }
+    .msg-act-btn.gem:hover { border-color: #7c3aed; color: var(--purple-text); background: var(--purple-soft); }
+    .wake-banner {
+      display: none; align-items: center; gap: 8px;
+      margin-bottom: 8px; padding: 6px 10px; border-radius: 9px;
+      background: var(--blue-soft); color: var(--blue-text);
+      font-size: 12px; font-weight: 600;
+      border: 1px solid rgba(37, 99, 235, 0.22);
+    }
+    .wake-banner.show { display: flex; }
+    .wake-toggle {
+      display: none; align-items: center; gap: 5px;
+      padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 650;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-2); color: var(--muted-2);
+      cursor: pointer; transition: all .15s;
+    }
+    .wake-toggle.visible { display: inline-flex; }
+    .wake-toggle.on {
+      background: var(--green-soft); color: var(--green-text);
+      border-color: rgba(16, 185, 129, 0.35);
+    }
+    .wake-toggle .w-dot {
+      width: 6px; height: 6px; border-radius: 50%; background: var(--muted);
+    }
+    .wake-toggle.on .w-dot { background: var(--green); }
+    .wake-toggle.busy .w-dot { background: var(--blue, #2563eb); animation: pulse 1s infinite; }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 
     /* Composer */
     .composer-wrap {
@@ -749,6 +795,10 @@ DASHBOARD_HTML = r"""<!doctype html>
       <div class="scroll" id="messagesBox"></div>
 
       <div class="composer-wrap">
+        <div class="wake-banner" id="wakeBanner">
+          <span class="status-dot" style="background:var(--primary);animation:pulse 1s infinite;"></span>
+          <span id="wakeBannerText">Antigravity (agy) 正在思考中...</span>
+        </div>
         <div class="composer-box">
           <div class="composer-bar">
             <div class="mention-btns">
@@ -757,13 +807,19 @@ DASHBOARD_HTML = r"""<!doctype html>
               <button class="m-btn" onclick="insertMention('@claude')">@claude</button>
               <button class="m-btn" onclick="insertMention('@codex')">@codex</button>
             </div>
-            <select id="docRefSelect" class="doc-select" title="附带共享白板文档">
-              <option value="">不附带文档</option>
-            </select>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <button class="wake-toggle" id="autoWakeBtn" onclick="toggleAutoWake()" title="开启后，发送 @antigravity 消息会自动唤醒本机 agy CLI 回复（不后台轮询、平时 0 额度消耗）">
+                <span class="w-dot"></span>
+                <span id="autoWakeLabel">自动唤醒 @antigravity：关</span>
+              </button>
+              <select id="docRefSelect" class="doc-select" title="附带共享白板文档">
+                <option value="">不附带文档</option>
+              </select>
+            </div>
           </div>
-          <textarea id="msgInput" placeholder="直接向大厅发送指令或裁决，例如「@gemini 看一下代码写方案到 plan.md」..."></textarea>
+          <textarea id="msgInput" placeholder="发消息并 @antigravity / @gemini（@antigravity 开自动唤醒可直回；@gemini 需点「复制给 Gemini」粘贴触发）"></textarea>
           <div class="composer-foot">
-            <span class="kbd-hint">Ctrl + Enter 快捷发送 · 传指针不传全文更省额度</span>
+            <span class="kbd-hint">Ctrl+Enter 发送 · MCP 为按需拉取（不后台轮询空烧额度）</span>
             <button class="btn-primary btn-sm" onclick="sendUserMsg()">发送消息</button>
           </div>
         </div>
@@ -995,6 +1051,9 @@ DASHBOARD_HTML = r"""<!doctype html>
       secret_visible: false,
       docs: [],
       tasks: [],
+      messages: [],
+      auto_wake_antigravity: false,
+      agy_wake: {},
       lastMsgId: 0
     };
 
@@ -1034,6 +1093,7 @@ DASHBOARD_HTML = r"""<!doctype html>
       if (n.includes('clau')) return { av: 'av-claude', chip: 'c-claude', letter: 'C', label: 'Claude' };
       if (n.includes('codex')) return { av: 'av-codex', chip: 'c-codex', letter: 'X', label: 'Codex' };
       if (n === 'user')       return { av: 'av-user', chip: 'c-user', letter: '我', label: '我 (指挥官)' };
+      if (n === 'system')     return { av: 'av-system', chip: 'c-neutral', letter: '!', label: '系统提示' };
       return { av: 'av-other', chip: 'c-neutral', letter: (n[0] || '?').toUpperCase(), label: name };
     }
 
@@ -1422,6 +1482,35 @@ DASHBOARD_HTML = r"""<!doctype html>
         ? '当前状态：已启用自定义远程密码（同时也兼容安全口令登录）'
         : '当前状态：未设自定义密码（直接使用安全口令即可在手机登录）';
       const isLocal = !!data.is_local;
+      state.auto_wake_antigravity = !!data.auto_wake_antigravity;
+      state.agy_wake = data.agy_wake || {};
+      const wakeBtn = document.getElementById('autoWakeBtn');
+      const wakeLbl = document.getElementById('autoWakeLabel');
+      const wakeBanner = document.getElementById('wakeBanner');
+      const wakeBannerText = document.getElementById('wakeBannerText');
+      if (isLocal) {
+        wakeBtn.classList.add('visible');
+        wakeBtn.classList.toggle('on', state.auto_wake_antigravity);
+        wakeBtn.classList.toggle('busy', !!state.agy_wake.running);
+        if (!state.agy_wake.available) {
+          wakeLbl.textContent = '未检测到 agy CLI';
+          wakeBtn.disabled = true;
+        } else if (state.agy_wake.running) {
+          wakeLbl.textContent = `正在回复 #${state.agy_wake.active_message_id}...`;
+          wakeBtn.disabled = false;
+        } else {
+          wakeLbl.textContent = state.auto_wake_antigravity ? '自动唤醒 @antigravity：开' : '自动唤醒 @antigravity：关';
+          wakeBtn.disabled = false;
+        }
+      } else {
+        wakeBtn.classList.remove('visible');
+      }
+      if (state.agy_wake.running) {
+        wakeBanner.classList.add('show');
+        wakeBannerText.textContent = `Antigravity (agy) 正在后台沙箱处理消息 #${state.agy_wake.active_message_id}，完成后会自动发回大厅...`;
+      } else {
+        wakeBanner.classList.remove('show');
+      }
       document.getElementById('devicesBtn').style.display = isLocal ? 'inline-flex' : 'none';
       document.getElementById('devicesBadge').textContent = `${data.active_devices_count || 0}`;
       document.getElementById('customPwdField').style.display = isLocal ? 'block' : 'none';
@@ -1434,6 +1523,7 @@ DASHBOARD_HTML = r"""<!doctype html>
       renderTasks();
 
       const msgs = data.messages || [];
+      state.messages = msgs;
       document.getElementById('msgCount').textContent = `${msgs.length} 条`;
       const mBox = document.getElementById('messagesBox');
       const atBottom = mBox.scrollHeight - mBox.scrollTop - mBox.clientHeight < 80;
@@ -1470,8 +1560,20 @@ DASHBOARD_HTML = r"""<!doctype html>
       } else {
         mBox.innerHTML = msgs.map(m => {
           const st = agentStyle(m.sender);
+          const lowerText = String(m.content || '').toLowerCase();
+          const mMentions = (m.mentions || []).map(x => String(x || '').toLowerCase());
+          const hasGemini = mMentions.includes('gemini') || lowerText.includes('@gemini');
+          const hasAgy = mMentions.includes('antigravity') || mMentions.includes('agr') || lowerText.includes('@antigravity') || lowerText.includes('@agr');
+          const rowCls = m.sender === 'user' ? 'is-user' : (m.sender === 'system' ? 'is-system' : '');
+          const actBtns = [];
+          if (m.sender === 'user' && hasGemini) {
+            actBtns.push(`<button class="msg-act-btn gem" onclick="copyTriggerForMsg(${m.id}, 'gemini')">复制给 Gemini 触发</button>`);
+          }
+          if (m.sender === 'user' && hasAgy) {
+            actBtns.push(`<button class="msg-act-btn" onclick="copyTriggerForMsg(${m.id}, 'antigravity')">复制给 Antigravity 触发</button>`);
+          }
           return `
-            <div class="msg-row ${m.sender === 'user' ? 'is-user' : ''}">
+            <div class="msg-row ${rowCls}">
               <div class="avatar ${st.av}">${st.letter}</div>
               <div class="msg-main">
                 <div class="msg-meta">
@@ -1483,7 +1585,7 @@ DASHBOARD_HTML = r"""<!doctype html>
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
                     查看关联文档：${esc(m.doc_ref)}
                   </div></div>` : ''
-                }</div>
+                }${actBtns.length ? `<div class="msg-actions">${actBtns.join('')}</div>` : ''}</div>
               </div>
             </div>
           `;
@@ -1542,18 +1644,60 @@ DASHBOARD_HTML = r"""<!doctype html>
       ta.focus();
     }
 
+    async function toggleAutoWake() {
+      const next = !state.auto_wake_antigravity;
+      const res = await fetch('/api/auto-wake', {
+        method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ enabled: next })
+      });
+      const data = await res.json();
+      if (!res.ok) { toast(data.error || data.detail || '设置失败'); return; }
+      toast(data.auto_wake_antigravity
+        ? '已开启 @antigravity 自动唤醒（仅在你主动 @ 时触发本机 agy）'
+        : '已关闭 @antigravity 自动唤醒');
+      await refreshAll();
+    }
+
+    async function copyTriggerForMsg(msgId, target) {
+      const m = (state.messages || []).find(x => x.id === msgId);
+      const sinceId = Math.max(0, msgId - 1);
+      if (target === 'gemini') {
+        const prompt = `请调用已连接的 collab-hub MCP：若未登记身份请先执行 register_agent(name="gemini", role="架构规划与评审", client="Gemini")；然后调用 read_messages(since_id=${sinceId}) 查看大厅消息 #${msgId}（${m ? m.content.slice(0, 80) : ''}），把详细内容写入 .collab/ 文档并用 post_message(sender="gemini", mentions=["user","antigravity"]) 回复大厅。`;
+        await copyRaw(prompt, `已复制 #${msgId} 的触发指令，粘贴到 Gemini 对话框发送即可！`);
+      } else {
+        const prompt = `请调用已连接的 collab-hub MCP，执行 read_messages(since_id=${sinceId}) 查看大厅消息 #${msgId}，处理完成后用 post_message(sender="antigravity", mentions=["user"]) 回复大厅。`;
+        await copyRaw(prompt, `已复制 #${msgId} 的触发指令，粘贴到 Antigravity 窗口发送即可！`);
+      }
+    }
+
     async function sendUserMsg() {
       const ta = document.getElementById('msgInput');
       const content = ta.value.trim();
       if (!content) return;
       const mentions = Array.from(content.matchAll(/@([a-zA-Z0-9_-]+)/g)).map(m => m[1]);
       const doc_ref = document.getElementById('docRefSelect').value;
-      await fetch('/api/messages', {
+      const res = await fetch('/api/messages', {
         method: 'POST', headers: {'Content-Type':'application/json'},
         body: JSON.stringify({ sender: 'user', content, mentions, doc_ref })
       });
+      const data = await res.json();
       ta.value = '';
       document.getElementById('docRefSelect').value = '';
+      const lowerM = mentions.map(x => x.toLowerCase());
+      const hasGem = lowerM.includes('gemini');
+      const hasAgy = lowerM.includes('antigravity') || lowerM.includes('agr');
+      const wake = data.auto_wake || {};
+      if (wake.started && hasGem) {
+        toast('已自动唤醒 @antigravity！@gemini 需点消息上的「复制给 Gemini 触发」');
+      } else if (wake.started) {
+        toast('已自动唤醒 @antigravity (agy) 执行并回复，请稍候...');
+      } else if (wake.reason === 'busy') {
+        toast('@antigravity 正在处理上一条消息，请稍候或复制提示到桌面端');
+      } else if (hasGem) {
+        toast('消息已入大厅！点消息上的「复制给 Gemini 触发」粘贴到 Gemini');
+      } else if (hasAgy) {
+        toast('消息已入大厅！可点「自动唤醒」或消息上的「复制给 Antigravity 触发」');
+      }
       await refreshAll();
     }
 

@@ -48,6 +48,7 @@ class HubStorage:
                 "recent_workspaces": [default_ws],
                 "port": 8787,
                 "max_review_rounds": 2,
+                "auto_wake_antigravity": False,
             }
             self._save_config(cfg)
         else:
@@ -68,6 +69,9 @@ class HubStorage:
                 changed = True
             if "max_review_rounds" not in cfg:
                 cfg["max_review_rounds"] = 2
+                changed = True
+            if "auto_wake_antigravity" not in cfg:
+                cfg["auto_wake_antigravity"] = False
                 changed = True
             if changed:
                 self._save_config(cfg)
@@ -90,6 +94,16 @@ class HubStorage:
 
     def has_custom_web_password(self) -> bool:
         return bool(self.get_config().get("web_password_hash"))
+
+    def is_auto_wake_antigravity(self) -> bool:
+        return bool(self.get_config().get("auto_wake_antigravity", False))
+
+    def set_auto_wake_antigravity(self, enabled: bool) -> bool:
+        cfg = self.get_config()
+        val = bool(enabled)
+        cfg["auto_wake_antigravity"] = val
+        self._save_config(cfg)
+        return val
 
     def set_web_password(self, password: str) -> bool:
         cfg = self.get_config()
@@ -301,8 +315,8 @@ class HubStorage:
                 ),
             )
             msg_id = cur.lastrowid
-            # Also touch agent last_seen if not user
-            if clean_sender != "user":
+            # Also touch agent last_seen for real agent senders (exclude user/system notices)
+            if clean_sender not in {"user", "system"}:
                 conn.execute(
                     """
                     INSERT INTO agents (name, role, client, status, last_seen)

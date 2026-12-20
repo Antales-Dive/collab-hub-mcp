@@ -305,6 +305,93 @@ class CollabHubE2ETest(unittest.TestCase):
         # Immediately kicked offline!
         self.assertEqual(self._req("GET", "/api/state", headers=authed_hdrs)[0], 401)
 
+    def test_04_auto_wake_toggle_and_agy_runner(self) -> None:
+        # Remote traffic cannot toggle local auto-wake
+        remote_hdrs = {
+            "Tailscale-Funnel-Request": "?1",
+            "Host": "demo.tail1234.ts.net",
+            "X-Forwarded-For": "198.51.100.33",
+        }
+        self.assertEqual(self._req("POST", "/api/auto-wake", json_data={"enabled": True}, headers=remote_hdrs)[0], 403)
+
+        # Disabled by default; posting @antigravity must not auto-reply
+        st, _, st_body = self._req("GET", "/api/state")
+        self.assertEqual(st, 200)
+        self.assertFalse(json.loads(st_body)["auto_wake_antigravity"])
+        st, _, post_body = self._req(
+            "POST",
+            "/api/messages",
+            json_data={"sender": "user", "content": "@antigravity test off", "mentions": ["antigravity"]},
+        )
+        self.assertEqual(st, 200)
+        self.assertFalse(json.loads(post_body)["auto_wake"]["started"])
+
+        # Enable with a fake stub agy script and verify reply is posted without looping
+        fake_bin = Path(self.tmpdir.name) / ("fake_agy.cmd" if os.name == "nt" else "fake_agy.sh")
+        if os.name == "nt":
+            fake_bin.write_text("@echo off\r\necho mock_agy_reply_ok\r\n", encoding="utf-8")
+        else:
+            fake_bin.write_text("#!/bin/sh\necho mock_agy_reply_ok\n", encoding="utf-8")
+            fake_bin.chmod(0o755)
+
+        port2 = _free_port()
+        env = os.environ.copy()
+        env["COLLAB_HUB_DATA_DIR"] = str(Path(self.tmpdir.name) / "data_wake")
+        env["COLLAB_HUB_NO_RELOAD"] = "1"
+        env["COLLAB_HUB_LOG_REMOTE"] = "0"
+        env["COLLAB_HUB_AGY_BIN"] = str(fake_bin)
+        proc2 = subprocess.Popen(
+            [sys.executable, "-m", "collab_hub_mcp", "--host", "127.0.0.1", "--port", str(port2)],
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        try:
+            base2 = f"http://127.0.0.1:{port2}"
+            for _ in range(40):
+                try:
+                    with urllib.request.urlopen(f"{base2}/health", timeout=2) as r:
+                        if r.status == 200:
+                            break
+                except Exception:
+                    time.sleep(0.25)
+            def req2(method: str, path: str, body: dict | None = None) -> tuple[int, dict]:
+                data = json.dumps(body).encode("utf-8") if body is not None else None
+                hdrs = {"Content-Type": "application/json"} if data else {}
+                req = urllib.request.Request(base2 + path, data=data, headers=hdrs, method=method)
+                with urllib.request.urlopen(req, timeout=8) as r:
+                    return r.status, json.loads(r.read().decode("utf-8"))
+
+            st, res = req2("POST", "/api/auto-wake", {"enabled": True})
+            self.assertEqual(st, 200)
+            self.assertTrue(res["auto_wake_antigravity"])
+
+            st, res = req2(
+                "POST",
+                "/api/messages",
+                {"sender": "user", "content": "@agr ping", "mentions": ["agr"]},
+            )
+            self.assertEqual(st, 200)
+            self.assertTrue(res["auto_wake"]["started"])
+
+            replied = False
+            for _ in range(30):
+                _, state_obj = req2("GET", "/api/state")
+                msgs = state_obj["messages"]
+                if any(m["sender"] == "antigravity" and "mock_agy_reply_ok" in m["content"] for m in msgs):
+                    replied = True
+                    # Ensure system/agent wasn't polluted or looped
+                    self.assertEqual(len([m for m in msgs if m["sender"] == "antigravity"]), 1)
+                    break
+                time.sleep(0.2)
+            self.assertTrue(replied, "Expected fake agy reply to appear in hub messages")
+        finally:
+            proc2.terminate()
+            try:
+                proc2.wait(timeout=5)
+            except Exception:
+                proc2.kill()
+
 
 if __name__ == "__main__":
     unittest.main()

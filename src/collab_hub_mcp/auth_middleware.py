@@ -675,9 +675,9 @@ class CollabAuthMiddleware:
                 await resp(scope, receive, send_with_cors_and_log)
                 return
 
-            # Admin-only endpoints: device management & password changes are strictly localhost-only
-            if path.startswith("/api/devices") or path == "/api/web-password":
-                resp = JSONResponse({"error": "forbidden", "detail": "设备管理与密码修改仅允许在本机电脑操作"}, status_code=403)
+            # Admin-only endpoints: device management, password changes & local auto-wake are strictly localhost-only
+            if path.startswith("/api/devices") or path in {"/api/web-password", "/api/auto-wake"}:
+                resp = JSONResponse({"error": "forbidden", "detail": "设备管理、密码修改与自动唤醒开关仅允许在本机电脑操作"}, status_code=403)
                 await resp(scope, receive, send_with_cors_and_log)
                 return
 

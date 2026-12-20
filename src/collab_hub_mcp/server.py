@@ -12,6 +12,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse
 
 from . import dashboard as dashboard_mod
+from .agy_wake import AgyWakeRunner, is_antigravity_mentioned
 from .auth_middleware import CollabAuthMiddleware, _is_local_request
 from .storage import HubStorage
 from .workspace import (
@@ -36,6 +37,7 @@ INSTRUCTIONS = """你是连接到用户本机多 Agent 协作中枢 (collab-hub-
 
 def build_app(port: int = 8787) -> tuple[CollabAuthMiddleware, HubStorage]:
     storage = HubStorage()
+    agy_runner = AgyWakeRunner(storage)
     mcp = MCPServer(
         name="collab-hub-mcp",
         title="反重力 × Gemini 多 Agent 协作中枢",
@@ -238,6 +240,8 @@ def build_app(port: int = 8787) -> tuple[CollabAuthMiddleware, HubStorage]:
                 "tunnel_url": rt.get("tunnel_url", ""),
                 "tunnel_updated_at": rt.get("updated_at", ""),
                 "has_custom_web_password": storage.has_custom_web_password(),
+                "auto_wake_antigravity": storage.is_auto_wake_antigravity(),
+                "agy_wake": agy_runner.get_status(include_bin=local),
                 "active_devices_count": active_devices,
                 "total_devices_count": len(sessions),
                 "agents": storage.list_agents(),
@@ -272,6 +276,19 @@ def build_app(port: int = 8787) -> tuple[CollabAuthMiddleware, HubStorage]:
             return JSONResponse({"ok": True, "has_custom_web_password": enabled})
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
+
+    @mcp.custom_route("/api/auto-wake", methods=["POST"])
+    async def api_auto_wake(request: Request) -> JSONResponse:
+        body = await request.json()
+        enabled = bool(body.get("enabled", False))
+        val = storage.set_auto_wake_antigravity(enabled)
+        return JSONResponse(
+            {
+                "ok": True,
+                "auto_wake_antigravity": val,
+                "agy_wake": agy_runner.get_status(include_bin=True),
+            }
+        )
 
     @mcp.custom_route("/api/devices", methods=["GET"])
     async def api_devices(_: Request) -> JSONResponse:
@@ -312,7 +329,14 @@ def build_app(port: int = 8787) -> tuple[CollabAuthMiddleware, HubStorage]:
             mentions=body.get("mentions") or [],
             doc_ref=str(body.get("doc_ref", "")),
         )
-        return JSONResponse({"ok": True, "message": msg})
+        auto_wake: dict[str, Any] = {"started": False}
+        if (
+            msg["sender"] == "user"
+            and storage.is_auto_wake_antigravity()
+            and is_antigravity_mentioned(msg.get("mentions"), msg.get("content", ""))
+        ):
+            auto_wake = agy_runner.trigger(msg, storage.get_active_workspace())
+        return JSONResponse({"ok": True, "message": msg, "auto_wake": auto_wake})
 
     @mcp.custom_route("/api/tasks", methods=["POST"])
     async def api_tasks(request: Request) -> JSONResponse:
